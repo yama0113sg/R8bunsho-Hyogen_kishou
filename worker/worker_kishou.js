@@ -6,6 +6,7 @@
 //  POST {stage, genre, story, avoid}            → {line}   一行を引く
 //  POST {mode:"hint", stage, genre, story, line, body, avoid} → {hints:[問い,問い]}
 //  POST {mode:"bridge", stage, genre, before, line, after}    → {bridge}   整えるときのつなぎの文
+//  ※ /bunko/thanks/*（save・load・facts・submit・ask・check／先生：list・spells・setfacts）はお礼状（R8bunsho-Hyogen_thanks）のページが使う（X-Op: th_…）
 //  ※ oshi_ask と /bunko/oshipre/*（submit・save・load／先生：list・spells）は推しプレゼン（R8bunsho-Hyogen_oshipre）のページが使う
 //  POST {mode:"oshi_ask", role:"coach"|"kohai"|"fit"|"qcheck"|"spice", oshi, q, a, log:[{ask,ans}]} → {ask}（fit・qcheck・spice は {fit,why,ask}）
 //  POST {mode:"oshi_qformat", first, log:[{ask,ans}]} → {type,text,opts,use}  1年生への質問を Classi のアンケートの形に整える  推しプレゼンのテーマを練る問い返し
@@ -775,6 +776,59 @@ async function expandWorks(kv, ids) {
   return out;
 }
 
+// ============ お礼状（R8bunsho-Hyogen_thanks）============
+const TH_PARTS = ["zen", "rei", "hou", "omoi", "kore"];
+const TH_PART_NAME = { zen: "前文（頭語のあとのあいさつ）", rei: "お礼（支援への感謝）", hou: "報告（いただいた支援で何ができたか）", omoi: "自分の思い（東稜の生徒としての自分のことば）", kore: "結び（これからのこと・相手を気づかうあいさつ）" };
+const TH_KIND = {
+  "1": "①上映会（2027年1月16日のプロジェクションマッピング）に来てくださった支援者へのお礼状",
+  "2": "②上映会には来られなかった支援者へのお礼状（上映会が無事に終わったことを報告する）",
+  "3": "③すべての支援者へのお礼状（上映会にはふれなくても成り立つ、いちばん汎用的なもの）",
+};
+const thWho = w => ({ cls: clip(w && w.cls, 10).trim(), no: clip(w && w.no, 6).trim(), sei: clip(w && w.sei, 20).trim(), mei: clip(w && w.mei, 20).trim() });
+const thFacts = f => {
+  if (!f || typeof f !== "object") return "（なし）";
+  return Object.entries(f).filter(([k, v]) => typeof v === "string" && v.trim() && !/^(paper|updated)/.test(k)).slice(0, 20).map(([k, v]) => `・${clip(k, 20)}：${clip(v, 400)}`).join("\n") || "（なし）";
+};
+const TH_COMMON = `場面：高校3年生（約10人、「文章表現」の授業）が、学校のクラウドファンディング「東稜高生応援プロジェクト」に支援してくださった方へ、お礼状を書いています。下書きはこの画面で書き、清書は縦書きの便箋に手で書きます。
+前提：
+・支援の多くは、プロジェクションマッピング用のプロジェクターなどの機材にあてられた。プロジェクションマッピングは、生徒たちがアニメやイラストで「地域の人々の願い」を投影するもの。
+・書いている生徒の多くは、プロジェクションマッピングの制作や上映会に参加していない（コースの一部の生徒が制作した）。生徒が制作や上映会に参加したと決めつけない。
+・応援額は応援希望額に届いていない。「目標を達成した」「満額」は事実ではない。
+・宛名・日付・署名は、事務の方があとで書くので空欄でよい。指摘しない。`;
+const TH_ASK = `${TH_COMMON}
+あなたの役目：生徒が自分のことばで書けるように、材料を引き出す「問い」を1つだけ出す。文章は書かない。
+守ること：
+・問いは日本語で1つ、60字以内、「？」で終わる。例文・書き出し・言い回しの候補は出さない。
+・いま書いている欄と、手紙の種類に合った問いにする。生徒の文やメモがあれば、そこから一歩ふかめる問いにする。
+・参加していない生徒でも答えられる問いにする（例：支援してくれた人がいると知ってどう感じたか、東稜で地域とかかわった経験、自分が3年間で伸びたこと、読む人に知ってほしいこと）。
+・家庭の事情や、答えにくい個人的なことは聞かない。
+出力は JSON：{"ask":"問い"}`;
+const TH_CHECK = `${TH_COMMON}
+あなたの役目：お礼状の下書きを読み、清書の前に見直したほうがよいところを、最大4つ書き出す。直した文や例文は出さない（直すのは生徒）。
+見るところ（大事な順）：
+1. 事実：事実シートと食い違う内容（金額、目標を達成したという表現、上映会の日付や会場など）。
+2. 書き分け：手紙の種類に合わない内容（②③で「来てくださって」など来場を前提にした表現、①で来場へのお礼がない、など）。
+3. 敬語：尊敬語と謙譲語の取り違え、二重敬語、「〜させていただく」の使いすぎ、話し言葉（「すごく」「なので」「〜とか」など）。
+4. 表記：誤字・脱字、同じ言葉のくり返し、文末の不統一（です・ます と だ・である の混在）。
+書き方：
+・tag は「事実」「書き分け」「敬語」「表記」「構成」のどれか。
+・quote は、生徒の手紙からそのまま抜き出した部分（20字以内）。文全体にかかるときは空文字。
+・why は、なぜ見直したほうがよいかを、高校生にわかることばで60字以内。答え（直した言い方）は書かない。
+・good は、この手紙のよいところを1つ、40字以内で具体的に。
+・気になるところがなければ notes は空の配列にする。むりに探さない。
+出力は JSON：{"notes":[{"tag":"","quote":"","why":""}],"good":""}`;
+function parseThAsk(t) {
+  try { const j = JSON.parse(t); const a = clip(j && j.ask, 100).trim(); return a && /[？?]$/.test(a) ? a : null; } catch { return null; }
+}
+const parseThCheck = text => t => {
+  try {
+    const j = JSON.parse(t); if (!j || !Array.isArray(j.notes)) return null;
+    const notes = j.notes.slice(0, 4).map(n => ({ tag: ["事実", "書き分け", "敬語", "表記", "構成"].includes(n && n.tag) ? n.tag : "表記", quote: clip(n && n.quote, 40).trim(), why: clip(n && n.why, 120).trim() }))
+      .filter(n => n.why).map(n => (n.quote && !text.includes(n.quote) ? Object.assign(n, { quote: "" }) : n));
+    return { notes, good: clip(j.good, 80).trim() };
+  } catch { return null; }
+};
+
 async function bunko(request, env, headers, path, ctx) {
   const later = p => (ctx && ctx.waitUntil) ? ctx.waitUntil(p) : p;   // 先生の操作は待たせずに、裏でAIの感想を作る
   const B = env.BUNKO;
@@ -1119,6 +1173,65 @@ async function bunko(request, env, headers, path, ctx) {
     if (!rec) return J({ error: "nf", message: "そのじゅもんは見つかりませんでした。" }, headers, 404);
     return J({ code: rec.code, owner: rec.owner, who: rec.who, work: rec.work, savedAt: rec.savedAt }, headers);
   }
+  // ── お礼状（R8bunsho-Hyogen_thanks）──
+  // クラウドファンディングの支援者へのお礼状（3種類）。ワークは端末の localStorage が主で、ここは控え（ふっかつのじゅもん）と提出。
+  // KV キー：ths:{じゅもん}（ワーク）／th:L{1|2|3}:{token}（提出）／th:facts（先生が入れる事実シートと便箋の設定）
+  if (path === "/bunko/thanks/save") {
+    const token = clip(body.token, 64);
+    if (token.length < 16 || !body.work || typeof body.work !== "object") return J({ error: "empty" }, headers, 400);
+    if (JSON.stringify(body.work).length > 200000) return J({ error: "big", message: "ワークが大きすぎて預けられませんでした。" }, headers, 400);
+    const who = thWho(body.who);
+    let code = normSpell(body.code || ""), cur = code ? await kv.get("ths:" + code, { type: "json" }) : null;
+    if (cur && cur.owner !== token) { code = ""; cur = null; }   // 他の人のじゅもんには上書きしない
+    if (!cur) {
+      code = "";
+      for (let i = 0; i < 8; i++) { const c = makeSpell(); if (!(await kv.get("ths:" + normSpell(c)))) { code = c; break; } }
+      if (!code) return J({ error: "spell" }, headers, 500);
+    } else code = cur.code;
+    const now = Date.now();
+    await kv.put("ths:" + normSpell(code), JSON.stringify({ code, owner: token, who, work: body.work, savedAt: now, created: cur ? cur.created : now }));
+    return J({ ok: true, code, savedAt: now }, headers);
+  }
+  if (path === "/bunko/thanks/load") {
+    const rec = await kv.get("ths:" + normSpell(body.code || ""), { type: "json" });
+    if (!rec) return J({ error: "nf", message: "そのじゅもんは見つかりませんでした。もう一度たしかめてね。" }, headers, 404);
+    return J({ code: rec.code, owner: rec.owner, who: rec.who, work: rec.work, savedAt: rec.savedAt }, headers);
+  }
+  if (path === "/bunko/thanks/facts") {
+    return J({ facts: (await kv.get("th:facts", { type: "json" })) || null }, headers);
+  }
+  if (path === "/bunko/thanks/submit") {
+    const token = clip(body.token, 64), kind = String(body.kind);
+    if (token.length < 16 || !["1", "2", "3"].includes(kind)) return J({ error: "bad" }, headers, 400);
+    const who = thWho(body.who);
+    if (!who.cls || !who.no || !who.sei || !who.mei) return J({ error: "who", message: "組・番号・氏名が入っていません。上の名前のところから入れ直してね。" }, headers, 400);
+    const parts = {};
+    for (const k of TH_PARTS) parts[k] = clip(body.parts && body.parts[k], 1200).trim();
+    const text = clip(body.text, 6000).trim();
+    if (len(text) < 80) return J({ error: "short", message: "もう少し書いてから提出しよう。" }, headers, 400);
+    const key = "th:L" + kind + ":" + token, old = await kv.get(key, { type: "json" }), now = Date.now();
+    await kv.put(key, JSON.stringify({ kind, who, parts, text, tou: clip(body.tou, 6), ketsu: clip(body.ketsu, 6), created: old ? old.created : now, updated: now, times: (old ? old.times || 1 : 0) + 1 }));
+    return J({ ok: true, updated: now }, headers);
+  }
+  // AIの問いかけ：書く材料を引き出す問いを1つ（文章は書かない）
+  if (path === "/bunko/thanks/ask") {
+    const kind = TH_KIND[String(body.kind)] ? String(body.kind) : "3", part = TH_PART_NAME[body.part] ? body.part : "omoi";
+    const cur = clip(body.cur, 1200).trim(), memo = clip(body.memo, 600).trim();
+    const prev = (Array.isArray(body.prev) ? body.prev : []).slice(-4).map(x => clip(x, 120));
+    const user = `手紙の種類：${TH_KIND[kind]}\nいま書いているところ：${TH_PART_NAME[part]}\n\n事実シート：\n${thFacts(body.facts)}\n\n`
+      + `生徒がこの欄に書いている文：\n${cur || "（まだ何も書いていない）"}` + (memo ? `\n\n生徒のメモ：\n${memo}` : "")
+      + (prev.length ? `\n\nすでに出した問い（同じことは聞かない）：\n${prev.join("\n")}` : "") + "\n\nJSON で出してください。";
+    const { result, model } = await callGemini(env, TH_ASK, user, { models: HINT_MODELS, parse: parseThAsk, temperature: 0.8, json: true, maxTokens: 300 });
+    return J({ ask: result, model }, headers);
+  }
+  // AIの点検：敬語・表記・事実・書き分けの気になる点（直した文は出さない）
+  if (path === "/bunko/thanks/check") {
+    const kind = TH_KIND[String(body.kind)] ? String(body.kind) : "3", text = clip(body.text, 4000).trim();
+    if (len(text) < 60) return J({ error: "short", message: "もう少し書いてから点検しよう。" }, headers, 400);
+    const user = `手紙の種類：${TH_KIND[kind]}\n\n事実シート：\n${thFacts(body.facts)}\n\n生徒の手紙（宛名・日付・署名は、あとで事務の方が書くので空欄でよい）：\n${text}\n\nJSON で出してください。`;
+    const { result, model } = await callGemini(env, TH_CHECK, user, { models: HINT_MODELS, parse: parseThCheck(text), temperature: 0.3, json: true, maxTokens: 900 });
+    return J(Object.assign({ model }, result), headers);
+  }
   // ── ここから先生用 ──
   if (!teacher) return J({ error: "teacher" }, headers, 401);
   if (path === "/bunko/admin") {
@@ -1299,6 +1412,36 @@ async function bunko(request, env, headers, path, ctx) {
     } while (cursor);
     return J({ items: out }, headers);
   }
+  // 先生：お礼状の提出の一覧
+  if (path === "/bunko/thanks/list") {
+    const out = []; let cursor;
+    do {
+      const r = await kv.list({ prefix: "th:L", cursor });
+      for (const k of r.keys) { const v = await kv.get(k.name, { type: "json" }); if (v) out.push(Object.assign(v, { token: k.name.split(":")[2] })); }
+      cursor = r.list_complete ? null : r.cursor;
+    } while (cursor);
+    return J({ items: out }, headers);
+  }
+  // 先生：お礼状の生徒の一覧（じゅもん・下書き）。10人ほどなので、ワークもそのまま返す
+  if (path === "/bunko/thanks/spells") {
+    const out = []; let cursor;
+    do {
+      const r = await kv.list({ prefix: "ths:", cursor });
+      for (const k of r.keys) { const v = await kv.get(k.name, { type: "json" }); if (v) out.push({ code: v.code, who: v.who, owner: v.owner, savedAt: v.savedAt, work: v.work }); }
+      cursor = r.list_complete ? null : r.cursor;
+    } while (cursor);
+    return J({ items: out }, headers);
+  }
+  // 先生：事実シートと便箋の設定を保存する
+  if (path === "/bunko/thanks/setfacts") {
+    const f = body.facts && typeof body.facts === "object" ? body.facts : null;
+    if (!f) return J({ error: "empty" }, headers, 400);
+    const clean = {};
+    for (const [k, v] of Object.entries(f).slice(0, 40)) clean[clip(k, 30)] = typeof v === "number" ? v : clip(v, 1500);
+    clean.updated = Date.now();
+    await kv.put("th:facts", JSON.stringify(clean));
+    return J({ ok: true, facts: clean }, headers);
+  }
   return J({ error: "path" }, headers, 404);
 }
 
@@ -1313,6 +1456,8 @@ export default {
     // 学校の Web フィルタが、新しいアドレス（/bunko/oshipre/…）を「カテゴリが取得できない」として止めることがあったため
     const op = request.headers.get("X-Op") || "";
     if (!path && ["submit", "save", "load", "list", "spells"].includes(op)) path = "/bunko/oshipre/" + op;
+    // お礼状（R8bunsho-Hyogen_thanks）も同じく、ルートに X-Op: th_… をつけて送ってくる
+    if (!path && /^th_(save|load|facts|submit|ask|check|list|spells|setfacts)$/.test(op)) path = "/bunko/thanks/" + op.slice(3);
     if (path.startsWith("/bunko")) {
       if (origin !== env.ALLOWED_ORIGIN) return J({ error: "origin" }, headers, 403);
       try { return await bunko(request, env, headers, path, ctx); }
@@ -1324,7 +1469,7 @@ export default {
       }
     }
     if (request.method === "GET") {
-      return new Response(JSON.stringify({ ok: true, models: MODELS, hint: true, bridge: true, bunko: !!env.BUNKO, aicomment: true, polish: true, obi: true, ix: true, spell: true, fix: true, oshi: true, autosp: true, coach: true, ospeek: true, ownq: true, heal: true, teian: true, furi: true, card: true, oshiask: true }), { headers });
+      return new Response(JSON.stringify({ ok: true, models: MODELS, hint: true, bridge: true, bunko: !!env.BUNKO, aicomment: true, polish: true, obi: true, ix: true, spell: true, fix: true, oshi: true, autosp: true, coach: true, ospeek: true, ownq: true, heal: true, teian: true, furi: true, card: true, oshiask: true, thanks: true }), { headers });
     }
     if (request.method !== "POST") return new Response("{}", { status: 405, headers });
     if (origin !== env.ALLOWED_ORIGIN) {
